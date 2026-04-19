@@ -12,22 +12,39 @@ import PageTransition from "@/components/PageTransition";
 interface StoredEvaluation {
   overall: number;
   clarity: number;
+  conceptDepth?: number;
+  communication?: number;
+  teachingAbility?: number;
+  correctness?: number;
+  verdict?: "Hire" | "Consider" | "Needs improvement";
+  finalSummary?: string;
   patience: number;
   simplification: number;
+  warmth?: number;
+  fluency?: number;
   strengths: string[];
   weaknesses: string[];
+  improvements?: string[];
   evidenceQuotes: { text: string; tag: string; accent: string }[];
 }
+
+type ScoreCard = {
+  label: string;
+  score: number;
+  color: string;
+  glow: string;
+};
 
 /* ------------------------------------------------------------------ */
 /*  Fallback mock data (shown when no interview has been completed)    */
 /* ------------------------------------------------------------------ */
 
-const defaultScores = [
-  { label: "Clarity",    score: 9,  color: "#818cf8", glow: "rgba(129,140,248,0.18)" },
-  { label: "Patience",   score: 7,  color: "#a78bfa", glow: "rgba(167,139,250,0.18)" },
-  { label: "Fluency",    score: 8,  color: "#60a5fa", glow: "rgba(96,165,250,0.18)"  },
-  { label: "Simplicity", score: 6,  color: "#c084fc", glow: "rgba(192,132,252,0.18)" },
+const defaultScores: ScoreCard[] = [
+  { label: "Clarity", score: 9, color: "#818cf8", glow: "rgba(129,140,248,0.18)" },
+  { label: "Concept Depth", score: 8, color: "#a78bfa", glow: "rgba(167,139,250,0.18)" },
+  { label: "Communication", score: 8, color: "#60a5fa", glow: "rgba(96,165,250,0.18)" },
+  { label: "Teaching Ability", score: 7, color: "#c084fc", glow: "rgba(192,132,252,0.18)" },
+  { label: "Correctness", score: 8, color: "#22d3ee", glow: "rgba(34,211,238,0.18)" },
 ];
 
 const defaultStrengths = [
@@ -82,33 +99,76 @@ const quoteAccentMap: Record<string, { border: string; bg: string; text: string;
 /* ------------------------------------------------------------------ */
 
 export default function DashboardPage() {
-  const [scores, setScores] = useState(defaultScores);
+  const [scores, setScores] = useState<ScoreCard[]>(defaultScores);
   const [strengths, setStrengths] = useState(defaultStrengths);
   const [weaknesses, setWeaknesses] = useState(defaultWeaknesses);
   const [quotes, setQuotes] = useState(defaultQuotes);
   const [fromInterview, setFromInterview] = useState(false);
+  const [verdict, setVerdict] = useState<string>("Consider");
+  const [summary, setSummary] = useState<string>("");
+  const [checkedStorage, setCheckedStorage] = useState(false);
+  const [hasInterviewData, setHasInterviewData] = useState(false);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem("interviewEvaluation");
-      if (!raw) return;
+      if (!raw) {
+        setHasInterviewData(false);
+        return;
+      }
       const eval_: StoredEvaluation = JSON.parse(raw);
 
       setScores([
-        { label: "Clarity",        score: eval_.clarity,        color: "#818cf8", glow: "rgba(129,140,248,0.18)" },
-        { label: "Patience",       score: eval_.patience,       color: "#a78bfa", glow: "rgba(167,139,250,0.18)" },
-        { label: "Overall",        score: eval_.overall,        color: "#60a5fa", glow: "rgba(96,165,250,0.18)"  },
-        { label: "Simplification", score: eval_.simplification, color: "#c084fc", glow: "rgba(192,132,252,0.18)" },
+        { label: "Clarity", score: eval_.clarity, color: "#818cf8", glow: "rgba(129,140,248,0.18)" },
+        { label: "Concept Depth", score: eval_.conceptDepth ?? eval_.fluency ?? eval_.overall, color: "#a78bfa", glow: "rgba(167,139,250,0.18)" },
+        { label: "Communication", score: eval_.communication ?? eval_.patience ?? eval_.overall, color: "#60a5fa", glow: "rgba(96,165,250,0.18)" },
+        { label: "Teaching Ability", score: eval_.teachingAbility ?? eval_.simplification ?? eval_.overall, color: "#c084fc", glow: "rgba(192,132,252,0.18)" },
+        { label: "Correctness", score: eval_.correctness ?? eval_.warmth ?? eval_.overall, color: "#22d3ee", glow: "rgba(34,211,238,0.18)" },
       ]);
 
       if (eval_.strengths.length) setStrengths(eval_.strengths);
-      if (eval_.weaknesses.length) setWeaknesses(eval_.weaknesses);
+      if ((eval_.improvements ?? eval_.weaknesses).length) setWeaknesses(eval_.improvements ?? eval_.weaknesses);
       if (eval_.evidenceQuotes.length) setQuotes(eval_.evidenceQuotes);
+      setVerdict(eval_.verdict ?? "Consider");
+      setSummary(eval_.finalSummary ?? "");
       setFromInterview(true);
+      setHasInterviewData(true);
     } catch {
       // If parsing fails, keep defaults
+      setHasInterviewData(false);
+    } finally {
+      setCheckedStorage(true);
     }
   }, []);
+
+  if (!checkedStorage) {
+    return (
+      <main className="ds-page px-3 py-8 sm:px-6 sm:py-10 lg:px-8">
+        <AmbientOrbs />
+        <div className="relative z-10 mx-auto max-w-3xl rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-slate-300 backdrop-blur-xl">
+          Loading your dashboard...
+        </div>
+      </main>
+    );
+  }
+
+  if (!hasInterviewData) {
+    return (
+      <main className="ds-page px-3 py-8 sm:px-6 sm:py-10 lg:px-8">
+        <AmbientOrbs />
+        <div className="relative z-10 mx-auto max-w-3xl rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center text-slate-300 backdrop-blur-xl">
+          <h1 className="text-xl font-semibold text-white">No interview data found</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Please complete the interview first to unlock your dashboard.
+          </p>
+          <a href="/chat" className="ds-btn-primary mt-4 inline-flex text-sm">
+            Start Interview
+          </a>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="ds-page px-3 py-8 sm:px-6 sm:py-10 lg:px-8">
       {/* Ambient floating orbs */}
@@ -141,6 +201,12 @@ export default function DashboardPage() {
           <p className="mx-auto mt-3 max-w-xl text-base text-slate-400">
             AI-generated evaluation of teaching effectiveness across key competency areas.
           </p>
+          <p className="mx-auto mt-2 max-w-xl text-sm text-slate-300">
+            Verdict: <span className="font-semibold">{verdict}</span>
+          </p>
+          {summary && (
+            <p className="mx-auto mt-2 max-w-2xl text-sm text-slate-400">{summary}</p>
+          )}
         </header>
 
         {/* ============================================================ */}
@@ -148,7 +214,7 @@ export default function DashboardPage() {
         {/* ============================================================ */}
         <section>
           <SectionLabel label="Competency Scores" />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 sm:gap-6">
             {scores.map((s, i) => (
               <div key={s.label} className="animate-fade-in-up" style={{ animationDelay: `${i * 120}ms` }}>
                 <CircularScore

@@ -37,7 +37,7 @@ interface InterviewResponse {
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 /** How many questions to actually ask (picked from the pool of 10) */
-const NUM_QUESTIONS = 8;
+const NUM_QUESTIONS = 5;
 
 /* ------------------------------------------------------------------ */
 /*  Question pool (10 total — 8 will be randomly selected & shuffled)  */
@@ -219,6 +219,19 @@ function isVagueAnswer(text: string): boolean {
     /^(i would just|just|basically)[\s,]/i,
   ];
   return vaguePatterns.some((p) => p.test(trimmed));
+}
+
+function getRecentTurns(history: Message[], turns = 3): Message[] {
+  const messagesAfterTopic = history.slice(1);
+  return messagesAfterTopic.slice(-turns * 2);
+}
+
+function buildAdaptiveFollowUp(answer: string): string {
+  const weak = isVagueAnswer(answer) || answer.trim().length < 60;
+  if (weak) {
+    return "Could you restate that in 3 simple steps with one concrete real-world example?";
+  }
+  return "Strong answer. Now go deeper: what edge-case mistake might a student make here, and how would you correct it?";
 }
 
 /**
@@ -464,6 +477,8 @@ export async function POST(req: NextRequest) {
       }
       const isDone = currentQ >= NUM_QUESTIONS;
 
+      const adaptiveHint = buildAdaptiveFollowUp(message);
+
       const systemPrompt = `You are a friendly, expert AI interviewer evaluating a candidate's teaching ability.
 
 RULES:
@@ -473,6 +488,10 @@ RULES:
 - Other questions should assess TEACHING QUALITIES: clarity, warmth, simplicity, patience, and fluency (adaptability).
 - Each question must test one of: clarity, warmth, simplicity, patience, or fluency.
 - Generate ONE question at a time based on their previous answer.
+    - Keep only the last 2-3 turns as immediate context; avoid repeating earlier questions.
+    - If the answer is weak, ask a simpler follow-up.
+    - If the answer is strong, ask a deeper or edge-case follow-up.
+    - Adaptive suggestion for this turn: ${adaptiveHint}
 - If their answer is vague, too short, or generic, ask a specific follow-up before moving to the next question.
 - Keep tone warm, encouraging, and conversational — like a supportive colleague, not an examiner.
 - Keep your response to 2-3 sentences maximum.
@@ -481,9 +500,11 @@ ${isDone ? "- The interview is now COMPLETE. Thank them warmly, summarize one st
 You MUST respond with valid JSON only (no markdown, no code fences):
 { "question": "your response text here", "done": ${isDone} }`;
 
+      const recentTurns = getRecentTurns(history, 3);
+
       const chatMessages = [
         { role: "system" as const, content: systemPrompt },
-        ...history.map((m) => ({
+        ...recentTurns.map((m) => ({
           role: m.role === "ai" ? ("assistant" as const) : ("user" as const),
           content: m.text,
         })),
@@ -593,9 +614,10 @@ You MUST respond with valid JSON only (no markdown, no code fences):
     // Ask follow-up or next question
     const step = flow[currentQ];
     const respondWithFollowUp = currentIsVague && !lastAiWasFollowUp;
+    const adaptiveFollowUp = buildAdaptiveFollowUp(message);
 
     return NextResponse.json({
-      question: respondWithFollowUp ? step.followUp : step.question,
+      question: respondWithFollowUp ? `${adaptiveFollowUp} ${step.followUp}` : step.question,
       done: false,
       questionNumber: currentQ + 1,
       totalQuestions: NUM_QUESTIONS,

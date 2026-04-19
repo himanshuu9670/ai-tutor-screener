@@ -12,6 +12,21 @@ type Message = { role: "ai" | "user"; text: string };
 interface Evaluation {
   overall: number;
   clarity: number;
+  conceptDepth?: number;
+  communication?: number;
+  teachingAbility?: number;
+  correctness?: number;
+  justifications?: {
+    clarity?: string;
+    conceptDepth?: string;
+    communication?: string;
+    teachingAbility?: string;
+    correctness?: string;
+  };
+  verdict?: "Hire" | "Consider" | "Needs improvement";
+  improvements?: string[];
+  followUpQuestion?: string;
+  finalSummary?: string;
   patience: number;
   simplification: number;
   warmth: number;
@@ -86,10 +101,10 @@ function ReportSkeleton() {
 /* ─── Score card colors (per trait) ────────────────────────── */
 const traitColors: Record<string, { ring: string; gradient: string; icon: string }> = {
   Clarity:        { ring: "#818cf8", gradient: "from-indigo-500/20 to-indigo-600/5", icon: "" },
-  Patience:       { ring: "#a78bfa", gradient: "from-violet-500/20 to-violet-600/5", icon: "" },
-  Simplification: { ring: "#60a5fa", gradient: "from-blue-500/20 to-blue-600/5", icon: "" },
-  Warmth:         { ring: "#f59e0b", gradient: "from-amber-500/20 to-amber-600/5", icon: "" },
-  Fluency:        { ring: "#22d3ee", gradient: "from-cyan-500/20 to-cyan-600/5", icon: "" },
+  "Concept Depth": { ring: "#a78bfa", gradient: "from-violet-500/20 to-violet-600/5", icon: "" },
+  Communication:  { ring: "#60a5fa", gradient: "from-blue-500/20 to-blue-600/5", icon: "" },
+  "Teaching Ability": { ring: "#f59e0b", gradient: "from-amber-500/20 to-amber-600/5", icon: "" },
+  Correctness:    { ring: "#22d3ee", gradient: "from-cyan-500/20 to-cyan-600/5", icon: "" },
 };
 
 /* ═══════════════════════════════════════════════════════════ */
@@ -101,13 +116,26 @@ export default function ReportPage() {
   const [conversation, setConversation] = useState<Message[]>([]);
   const [isReEvaluating, setIsReEvaluating] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [checkedStorage, setCheckedStorage] = useState(false);
+  const [hasInterviewData, setHasInterviewData] = useState(false);
 
   /* Load data from localStorage */
   useEffect(() => {
     const evalRaw = localStorage.getItem("interviewEvaluation");
     const convRaw = localStorage.getItem("interviewConversation");
-    if (evalRaw) setEvaluation(JSON.parse(evalRaw));
-    if (convRaw) setConversation(JSON.parse(convRaw));
+    try {
+      if (evalRaw) {
+        setEvaluation(JSON.parse(evalRaw));
+        setHasInterviewData(true);
+      } else {
+        setHasInterviewData(false);
+      }
+      if (convRaw) setConversation(JSON.parse(convRaw));
+    } catch {
+      setHasInterviewData(false);
+    } finally {
+      setCheckedStorage(true);
+    }
   }, []);
 
   /* Re-evaluate handler */
@@ -132,24 +160,96 @@ export default function ReportPage() {
     }
   };
 
+  if (!checkedStorage) return <ReportSkeleton />;
+
+  if (!hasInterviewData) {
+    return (
+      <main className="ds-page p-3 sm:p-6">
+        <AmbientOrbs />
+        <div className="mx-auto flex min-h-[70vh] max-w-3xl flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center backdrop-blur-xl">
+          <h1 className="text-xl font-semibold text-white">No interview data found</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Please complete the interview first to generate your report.
+          </p>
+          <a href="/chat" className="ds-btn-primary mt-4 inline-flex text-sm">
+            Start Interview
+          </a>
+        </div>
+      </main>
+    );
+  }
+
   if (!evaluation) return <ReportSkeleton />;
 
   const scores = [
-    { label: "Clarity", value: evaluation.clarity },
-    { label: "Patience", value: evaluation.patience },
-    { label: "Simplification", value: evaluation.simplification },
-    { label: "Warmth", value: evaluation.warmth ?? evaluation.overall },
-    { label: "Fluency", value: evaluation.fluency ?? evaluation.overall },
+    {
+      label: "Clarity",
+      value: evaluation.clarity,
+      justification:
+        evaluation.justifications?.clarity || "Measures explanation clarity and structure.",
+    },
+    {
+      label: "Concept Depth",
+      value: evaluation.conceptDepth ?? evaluation.fluency ?? evaluation.overall,
+      justification:
+        evaluation.justifications?.conceptDepth || "Measures conceptual depth and reasoning quality.",
+    },
+    {
+      label: "Communication",
+      value: evaluation.communication ?? evaluation.patience ?? evaluation.overall,
+      justification:
+        evaluation.justifications?.communication || "Measures confidence, coherence, and language quality.",
+    },
+    {
+      label: "Teaching Ability",
+      value: evaluation.teachingAbility ?? evaluation.simplification ?? evaluation.overall,
+      justification:
+        evaluation.justifications?.teachingAbility || "Measures simplification, adaptability, and learner focus.",
+    },
+    {
+      label: "Correctness",
+      value: evaluation.correctness ?? evaluation.warmth ?? evaluation.overall,
+      justification:
+        evaluation.justifications?.correctness || "Measures conceptual correctness and factual consistency.",
+    },
   ];
 
+  const averageScore =
+    Math.round(
+      (scores.reduce((sum, s) => sum + (Number.isFinite(s.value) ? s.value : 0), 0) /
+        (scores.length || 1)) *
+        10,
+    ) / 10;
+
+  const verdict =
+    evaluation.verdict ??
+    (averageScore >= 8.5
+      ? "Hire"
+      : averageScore >= 6.5
+        ? "Consider"
+        : "Needs improvement");
+
+  const improvementList = evaluation.improvements ?? evaluation.weaknesses ?? [];
+
   const overallGrade =
-    evaluation.overall >= 8
-      ? { label: "Excellent", color: "text-emerald-400", bg: "from-emerald-500/20", ring: "#34d399" }
-      : evaluation.overall >= 6
-        ? { label: "Good", color: "text-blue-400", bg: "from-blue-500/20", ring: "#60a5fa" }
-        : evaluation.overall >= 4
-          ? { label: "Fair", color: "text-amber-400", bg: "from-amber-500/20", ring: "#fbbf24" }
-          : { label: "Needs Work", color: "text-red-400", bg: "from-red-500/20", ring: "#f87171" };
+    averageScore >= 8
+      ? { title: "Excellent", color: "text-emerald-400", bg: "from-emerald-500/20", ring: "#34d399" }
+      : averageScore >= 6
+        ? { title: "Good", color: "text-blue-400", bg: "from-blue-500/20", ring: "#60a5fa" }
+        : averageScore >= 4
+          ? { title: "Fair", color: "text-amber-400", bg: "from-amber-500/20", ring: "#fbbf24" }
+          : { title: "Needs Work", color: "text-red-400", bg: "from-red-500/20", ring: "#f87171" };
+
+  const scoreComment =
+    averageScore >= 9
+      ? "Excellent work. Your teaching approach is very strong, clear, and confident."
+      : averageScore >= 7.5
+        ? "Great job. You showed strong understanding and communication, with only small areas to refine."
+        : averageScore >= 6
+          ? "Good effort. You have solid potential, and improving clarity and structure will raise your performance."
+          : averageScore >= 4.5
+            ? "Thank you for your effort. You're on the right track; with more practice in explanation and confidence, you can improve quickly."
+            : "Thank you for participating. Keep practicing core concepts and simple explanations, and your score can improve step by step.";
 
   return (
     <main className="ds-page p-3 sm:p-6">
@@ -187,15 +287,23 @@ export default function ReportPage() {
             {/* ── Overall Score Ring ── */}
             <div className="mt-6 flex flex-col items-center gap-1 animate-scale-in">
               <div className="relative">
-                <ScoreRing value={evaluation.overall} size={100} stroke={6} color={overallGrade.ring} />
+                <ScoreRing value={averageScore} size={100} stroke={6} color={overallGrade.ring} />
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                   <span className={`text-2xl font-bold tabular-nums ${overallGrade.color}`}>
-                    {evaluation.overall}
+                    {averageScore}
                   </span>
                   <span className="text-[10px] text-slate-500">/10</span>
                 </div>
               </div>
-              <span className={`mt-1 text-sm font-semibold ${overallGrade.color}`}>{overallGrade.label}</span>
+              <span className={`mt-1 text-sm font-semibold ${overallGrade.color}`}>{verdict}</span>
+              <p className="mx-auto mt-1 max-w-2xl text-center text-xs leading-relaxed text-slate-300 sm:text-sm">
+                {scoreComment}
+              </p>
+              {evaluation.finalSummary && (
+                <p className="mx-auto mt-1 max-w-2xl text-center text-xs leading-relaxed text-slate-400 sm:text-sm">
+                  {evaluation.finalSummary}
+                </p>
+              )}
               <p className="text-xs text-slate-600">
                 {new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
               </p>
@@ -233,6 +341,10 @@ export default function ReportPage() {
                           <p className="text-[10px] text-slate-600 sm:text-xs">/10</p>
                         </div>
                       </div>
+
+                      <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                        {s.justification}
+                      </p>
 
                       {/* Progress bar */}
                       <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/5">
@@ -278,7 +390,7 @@ export default function ReportPage() {
                   <h3 className="text-sm font-semibold uppercase tracking-wider text-amber-400">Areas for Improvement</h3>
                 </div>
                 <ul className="space-y-2.5">
-                  {evaluation.weaknesses.map((w, i) => (
+                  {improvementList.map((w, i) => (
                     <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-300">
                       <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400/60" />
                       {w}
@@ -289,23 +401,11 @@ export default function ReportPage() {
             </div>
           </section>
 
-          {/* ====== Evidence Quotes ====== */}
-          {evaluation.evidenceQuotes.length > 0 && (
-            <section className="animate-fade-in-up delay-300">
-              <SectionLabel label="Evidence from Your Responses" />
-              <div className="grid gap-3 sm:grid-cols-2">
-                {evaluation.evidenceQuotes.map((q, i) => (
-                  <div
-                    key={i}
-                    className={`group relative overflow-hidden rounded-2xl border ${acc(q.accent).border} bg-white/[0.02] p-4 backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lg ${acc(q.accent).glow} sm:p-5`}
-                  >
-                    <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-white/[0.02] blur-[40px] transition-opacity group-hover:opacity-100 opacity-0" />
-                    <span className={`mb-2.5 inline-block rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${acc(q.accent).badge}`}>
-                      {q.tag}
-                    </span>
-                    <p className="text-sm italic leading-relaxed text-slate-300/90">{q.text}</p>
-                  </div>
-                ))}
+          {evaluation.followUpQuestion && (
+            <section className="animate-fade-in-up delay-250">
+              <SectionLabel label="Suggested Next Question" />
+              <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-4 text-sm text-cyan-100 backdrop-blur-xl sm:p-5">
+                {evaluation.followUpQuestion}
               </div>
             </section>
           )}

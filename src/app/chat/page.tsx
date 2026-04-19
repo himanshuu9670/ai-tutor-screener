@@ -91,8 +91,6 @@ function ChatBubble({
 export default function ChatPage() {
   const {
     messages,
-    input,
-    setInput,
     isThinking,
     isDone,
     isEvaluating,
@@ -100,7 +98,6 @@ export default function ChatPage() {
     totalQuestions,
     error,
     evalError,
-    inputShake,
     isOnline,
     clearError,
     sendMessage,
@@ -108,20 +105,95 @@ export default function ChatPage() {
     markMessageSeen,
   } = useInterview();
 
+  const TOTAL_QUESTIONS = 5;
+
   const [micError, setMicError] = useState<string | null>(null);
+  const [adBlockWarning, setAdBlockWarning] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [currentQuestion, setCurrentQuestion] = useState(1);
   const bottomRef = useRef<HTMLDivElement>(null);
   const pendingSendRef = useRef<string | null>(null);
+  const listeningGuardRef = useRef<number | null>(null);
 
   /* ── 5-second countdown before interview starts ────────── */
   const [countdown, setCountdown] = useState(5);
   const countdownDone = countdown <= 0;
 
   useEffect(() => {
+    try {
+      const alreadySeen = sessionStorage.getItem("chatCountdownSeen");
+      if (alreadySeen === "true") {
+        setCountdown(0);
+      }
+    } catch {
+      // Ignore storage access failures; keep default countdown.
+    }
+  }, []);
+
+  useEffect(() => {
     if (countdown <= 0) return;
     const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
   }, [countdown]);
+
+  useEffect(() => {
+    if (!countdownDone) return;
+    try {
+      sessionStorage.setItem("chatCountdownSeen", "true");
+    } catch {
+      // Ignore storage access failures.
+    }
+  }, [countdownDone]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const detectContentBlocker = async () => {
+      let likelyBlocked = false;
+
+      // Heuristic 1: many blockers hide elements matching ad-like class names.
+      const bait = document.createElement("div");
+      bait.className = "adsbox ad-banner ad-placement";
+      bait.style.position = "absolute";
+      bait.style.left = "-9999px";
+      bait.style.height = "10px";
+      bait.style.width = "10px";
+      document.body.appendChild(bait);
+
+      const baitBlocked =
+        bait.offsetHeight === 0 ||
+        window.getComputedStyle(bait).display === "none" ||
+        window.getComputedStyle(bait).visibility === "hidden";
+
+      document.body.removeChild(bait);
+      likelyBlocked = likelyBlocked || baitBlocked;
+
+      // Heuristic 2: privacy browsers (e.g., Brave) often block speech services by default.
+      try {
+        const nav = navigator as Navigator & {
+          brave?: { isBrave?: () => Promise<boolean> };
+        };
+        if (nav.brave?.isBrave) {
+          const isBrave = await nav.brave.isBrave();
+          likelyBlocked = likelyBlocked || isBrave;
+        }
+      } catch {
+        // Ignore detection failures.
+      }
+
+      if (!cancelled && likelyBlocked) {
+        setAdBlockWarning(
+          "Content blocker detected. Microphone may fail in ad-block/privacy browsers. Please use a normal Chrome/Edge window or disable blockers for this site.",
+        );
+      }
+    };
+
+    detectContentBlocker();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Speech recognition (declared first so TTS can reference it)
   const {
@@ -131,9 +203,10 @@ export default function ChatPage() {
     toggle: toggleListening,
     start: startListening,
   } = useSpeechRecognition({
-    onInterim: (text) => setInput(text),
+    onInterim: () => {
+      // Voice-only mode: keep interim text internal to recognition UI only.
+    },
     onFinal: (text) => {
-      setInput(text);
       setIsProcessing(true);
       pendingSendRef.current = text;
     },
@@ -155,6 +228,39 @@ export default function ChatPage() {
 
   const micState: MicState =
     isThinking || isDone || isProcessing || isSpeaking ? "disabled" : isListening ? "recording" : "idle";
+
+  const voiceStateLabel = isListening
+    ? "listening"
+    : isProcessing
+      ? "processing"
+      : isSpeaking
+        ? "speaking"
+        : "idle";
+
+  // Prevent infinite listening loops by auto-stopping after a timeout.
+  useEffect(() => {
+    if (!isListening) {
+      if (listeningGuardRef.current) {
+        window.clearTimeout(listeningGuardRef.current);
+        listeningGuardRef.current = null;
+      }
+      return;
+    }
+
+    listeningGuardRef.current = window.setTimeout(() => {
+      if (isListening) {
+        toggleListening();
+        setMicError("Listening timed out. Please tap the mic to retry.");
+      }
+    }, 14000);
+
+    return () => {
+      if (listeningGuardRef.current) {
+        window.clearTimeout(listeningGuardRef.current);
+        listeningGuardRef.current = null;
+      }
+    };
+  }, [isListening, toggleListening]);
 
   // Speak the first AI message once countdown finishes
   useEffect(() => {
@@ -203,6 +309,21 @@ export default function ChatPage() {
     }
   }, [isProcessing, isThinking, isDone, sendMessage]);
 
+  // Keep progress synced to server question number, defaulting to 1.
+  useEffect(() => {
+    if (questionNumber <= 0) {
+      setCurrentQuestion(1);
+      return;
+    }
+
+    setCurrentQuestion(Math.max(1, questionNumber));
+  }, [questionNumber]);
+
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, (currentQuestion / TOTAL_QUESTIONS) * 100),
+  );
+
   return (
     <main className="ds-page p-3 sm:p-6">
       <AmbientOrbs />
@@ -246,6 +367,13 @@ export default function ChatPage() {
           <p className="mt-2 max-w-xs text-center text-sm text-slate-400 sm:text-base">
             Your AI interview is about to begin. Prepare yourself!
           </p>
+          <button
+            type="button"
+            className="mt-4 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200 hover:bg-white/10"
+            onClick={() => setCountdown(0)}
+          >
+            Skip
+          </button>
           <div className="mt-6 flex items-center gap-2 text-xs text-slate-500">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
@@ -262,6 +390,15 @@ export default function ChatPage() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 5.636a9 9 0 0 1 0 12.728M5.636 18.364a9 9 0 0 1 0-12.728m2.121 2.121a5.5 5.5 0 0 1 7.778 0m-7.778 0L12 12m0 0 4.243-4.243" />
           </svg>
           You’re offline — reconnect to continue the interview
+        </div>
+      )}
+
+      {adBlockWarning && (
+        <div className="fixed inset-x-0 top-0 z-40 flex items-center justify-center gap-2 bg-orange-500/90 px-4 py-2 text-xs font-medium text-black backdrop-blur-sm sm:text-sm">
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3h.008v.008H12v-.008ZM21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+          </svg>
+          {adBlockWarning}
         </div>
       )}
 
@@ -298,6 +435,18 @@ export default function ChatPage() {
               <Badge>{isDone ? "✓ Complete" : "Live Session"}</Badge>
             </div>
           </header>
+
+          <div className="border-b border-white/10 px-4 py-3 sm:px-6">
+            <p className="text-xs font-medium text-slate-300">
+              Question {currentQuestion} / {TOTAL_QUESTIONS}
+            </p>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-indigo-400 transition-all duration-500"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
 
           {/* Scrollable chat area */}
           <div className="flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:space-y-5 sm:px-6 sm:py-5">
@@ -495,6 +644,16 @@ export default function ChatPage() {
                       />
                     </svg>
                     {micError}
+                    <button
+                      type="button"
+                      className="ml-2 underline underline-offset-2"
+                      onClick={() => {
+                        setMicError(null);
+                        if (!isListening) toggleListening();
+                      }}
+                    >
+                      Retry
+                    </button>
                   </div>
                 )}
 
@@ -505,14 +664,18 @@ export default function ChatPage() {
                   </p>
                 )}
 
-                <div className={`flex items-center justify-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 backdrop-blur-xl transition-transform ${inputShake ? "animate-[shake_0.4s_ease-in-out]" : ""}`}>
+                <p className="mb-2 text-center text-[11px] uppercase tracking-[0.14em] text-slate-500">
+                  Mic state: {voiceStateLabel}
+                </p>
+
+                <div className="flex items-center justify-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 backdrop-blur-xl transition-transform">
                   {/* Glowing mic button — sole input method */}
                   <MicButton
                     state={micState}
                     onClick={() => {
                       if (!speechSupported) {
                         setMicError(
-                          "Speech recognition is not supported in this browser. Try Chrome or Edge.",
+                          "Speech recognition is not supported or blocked in this browser. Try a normal Chrome/Edge window and disable ad blockers for this site.",
                         );
                         setTimeout(() => setMicError(null), 4000);
                         return;
@@ -522,6 +685,10 @@ export default function ChatPage() {
                     }}
                   />
                 </div>
+
+                <p className="mt-2 text-center text-xs text-slate-500">
+                  If microphone is not working, please allow permission or refresh the page.
+                </p>
               </>
             )}
           </footer>
